@@ -49,7 +49,12 @@ function isItemComplete(item: SectionItem) {
   return true;
 }
 
-function FormattedInput({ value, onChange, placeholder, className }: { value: string; onChange: (value: string) => void; placeholder: string; className: string }) {
+// Mesma chave que groupBySubsection usa: itens só trocam de lugar dentro da própria subseção
+function subsectionKey(item: SectionItem) {
+  return item.subsection_id || item.subsection || "";
+}
+
+function FormattedInput({ value, onChange, placeholder, className, autoFocus }: { value: string; onChange: (value: string) => void; placeholder: string; className: string; autoFocus?: boolean }) {
   const inputRef = useRef<HTMLInputElement>(null);
 
   const wrap = (mark: string) => {
@@ -66,7 +71,7 @@ function FormattedInput({ value, onChange, placeholder, className }: { value: st
 
   return (
     <div className="flex items-center gap-1">
-      <input ref={inputRef} type="text" value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className={className} />
+      <input ref={inputRef} type="text" autoFocus={autoFocus} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className={className} />
       <button type="button" title="Negrito" onMouseDown={(e) => { e.preventDefault(); wrap("**"); }} className="w-7 h-7 rounded-md text-sm font-black text-on-surface-variant hover:bg-surface-container-high cursor-pointer">B</button>
       <button type="button" title="Destacar" onMouseDown={(e) => { e.preventDefault(); wrap("=="); }} className="w-7 h-7 rounded-md flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high cursor-pointer">
         <span className="material-symbols-outlined text-[16px]">ink_highlighter</span>
@@ -113,6 +118,7 @@ function NovoChecklistContent() {
     { id: generateId(), name: "", items: [newItem()] },
   ]);
   const [saving, setSaving] = useState(false);
+  const [focusItemId, setFocusItemId] = useState<string | null>(null);
   const [lastSaved, setLastSaved] = useState<string | null>(null);
   const autoSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -206,6 +212,14 @@ function NovoChecklistContent() {
     setSections(sections.filter((s) => s.id !== sectionId));
   };
 
+  const moveSection = (index: number, direction: -1 | 1) => {
+    const to = index + direction;
+    if (to < 0 || to >= sections.length) return;
+    const next = [...sections];
+    [next[index], next[to]] = [next[to], next[index]];
+    setSections(next);
+  };
+
   const updateSectionName = (sectionId: string, value: string) => {
     setSections(sections.map((s) => s.id === sectionId ? { ...s, name: value } : s));
   };
@@ -244,6 +258,30 @@ function NovoChecklistContent() {
       const items = s.items.filter((i) => i.subsection_id !== subsectionId);
       return { ...s, items: items.length > 0 ? items : [newItem()] };
     }));
+  };
+
+  const moveItem = (sectionId: string, itemId: string, direction: -1 | 1) => {
+    setSections(sections.map((s) => {
+      if (s.id !== sectionId) return s;
+      const from = s.items.findIndex((i) => i.id === itemId);
+      const to = from + direction;
+      if (from < 0 || to < 0 || to >= s.items.length) return s;
+      if (subsectionKey(s.items[to]) !== subsectionKey(s.items[from])) return s;
+      const items = [...s.items];
+      [items[from], items[to]] = [items[to], items[from]];
+      return { ...s, items };
+    }));
+  };
+
+  const insertItemAfter = (sectionId: string, item: SectionItem) => {
+    const created = { ...newItem(), subsection: item.subsection, subsection_id: item.subsection_id };
+    setSections(sections.map((s) => {
+      if (s.id !== sectionId) return s;
+      const items = [...s.items];
+      items.splice(items.findIndex((i) => i.id === item.id) + 1, 0, created);
+      return { ...s, items };
+    }));
+    setFocusItemId(created.id);
   };
 
   const removeItem = (sectionId: string, itemId: string) => {
@@ -461,6 +499,16 @@ function NovoChecklistContent() {
               </div>
               <input type="text" value={section.name} onChange={(e) => updateSectionName(section.id, e.target.value)} placeholder="Nome da seção (ex: Cozinha)" className="flex-1 bg-transparent text-base font-bold text-navy placeholder:text-outline/50 outline-none border-b border-transparent focus:border-primary/30 transition-colors pb-1" />
               {sections.length > 1 && (
+                <div className="flex items-center">
+                  <button type="button" onClick={() => moveSection(sIdx, -1)} disabled={sIdx === 0} title="Mover seção para cima" className="p-1.5 rounded-lg text-outline hover:text-primary hover:bg-primary/5 transition-colors cursor-pointer disabled:opacity-25 disabled:pointer-events-none">
+                    <span className="material-symbols-outlined text-[18px]">arrow_upward</span>
+                  </button>
+                  <button type="button" onClick={() => moveSection(sIdx, 1)} disabled={sIdx === sections.length - 1} title="Mover seção para baixo" className="p-1.5 rounded-lg text-outline hover:text-primary hover:bg-primary/5 transition-colors cursor-pointer disabled:opacity-25 disabled:pointer-events-none">
+                    <span className="material-symbols-outlined text-[18px]">arrow_downward</span>
+                  </button>
+                </div>
+              )}
+              {sections.length > 1 && (
                 <button onClick={() => removeSection(section.id)} className="p-1.5 rounded-lg text-outline hover:text-error hover:bg-error/5 transition-colors cursor-pointer">
                   <span className="material-symbols-outlined text-[18px]">delete</span>
                 </button>
@@ -488,9 +536,17 @@ function NovoChecklistContent() {
                           const responseType = item.response_type || "conform";
                           return (
                             <div key={item.id} className="flex items-start gap-3 p-3 rounded-xl bg-surface-container-low/50 border border-outline-variant/5 group">
-                              <span className="text-xs font-bold text-outline mt-2.5 w-6 text-center shrink-0">{iIdx + 1}</span>
+                              <div className="flex flex-col items-center w-6 shrink-0">
+                                <button type="button" onClick={() => moveItem(section.id, item.id, -1)} disabled={iIdx === 0} title="Mover para cima" className="rounded text-outline hover:text-primary hover:bg-primary/5 transition-colors cursor-pointer disabled:opacity-25 disabled:pointer-events-none">
+                                  <span className="material-symbols-outlined text-[18px] leading-none">keyboard_arrow_up</span>
+                                </button>
+                                <span className="text-xs font-bold text-outline">{iIdx + 1}</span>
+                                <button type="button" onClick={() => moveItem(section.id, item.id, 1)} disabled={iIdx === group.items.length - 1} title="Mover para baixo" className="rounded text-outline hover:text-primary hover:bg-primary/5 transition-colors cursor-pointer disabled:opacity-25 disabled:pointer-events-none">
+                                  <span className="material-symbols-outlined text-[18px] leading-none">keyboard_arrow_down</span>
+                                </button>
+                              </div>
                               <div className="flex-1 space-y-2 min-w-0">
-                                <FormattedInput value={item.question} onChange={(v) => updateItem(section.id, item.id, { question: v })} placeholder="Pergunta de verificação..." className="flex-1 min-w-0 bg-transparent text-sm text-on-surface placeholder:text-outline/50 outline-none" />
+                                <FormattedInput autoFocus={item.id === focusItemId} value={item.question} onChange={(v) => updateItem(section.id, item.id, { question: v })} placeholder="Pergunta de verificação..." className="flex-1 min-w-0 bg-transparent text-sm text-on-surface placeholder:text-outline/50 outline-none" />
                                 {/[*=]{2}/.test(item.question) && (
                                   <p className="text-xs text-on-surface-variant">Prévia: <RichText text={item.question} /></p>
                                 )}
@@ -530,9 +586,14 @@ function NovoChecklistContent() {
                                   </div>
                                 )}
                               </div>
-                              <button onClick={() => removeItem(section.id, item.id)} className="p-1 rounded-lg text-outline hover:text-error hover:bg-error/5 transition-colors cursor-pointer md:opacity-0 md:group-hover:opacity-100">
-                                <span className="material-symbols-outlined text-[16px]">close</span>
-                              </button>
+                              <div className="flex flex-col items-center gap-1 shrink-0">
+                                <button type="button" onClick={() => insertItemAfter(section.id, item)} title="Inserir pergunta abaixo" className="p-1 rounded-lg text-outline hover:text-primary hover:bg-primary/5 transition-colors cursor-pointer">
+                                  <span className="material-symbols-outlined text-[16px]">add</span>
+                                </button>
+                                <button type="button" onClick={() => removeItem(section.id, item.id)} title="Excluir pergunta" className="p-1 rounded-lg text-outline hover:text-error hover:bg-error/5 transition-colors cursor-pointer md:opacity-0 md:group-hover:opacity-100">
+                                  <span className="material-symbols-outlined text-[16px]">close</span>
+                                </button>
+                              </div>
                             </div>
                           );
                         })}
